@@ -111,9 +111,26 @@ class Vision:
                 rows[name] = None if name in rows else int(y0 + y1) // 2 + MENU[1]
         return {k: y for k, y in rows.items() if y is not None}
 
-    def lock_scores(self, img):
+    def gold_text(self, img):
+        """主詞條的文字顏色：金色繪影是黃字 True，其他品質（紫字）False，看不出來 None。"""
+        found = set()
+        for box in CORES:
+            px = crop(img, box).reshape(-1, 3).astype(int)
+            px = px[px.max(axis=1) > 150]
+            tint = np.median(px[:, 2] - px[:, 0]) if len(px) > 200 else 0
+            found.add(True if tint > 15 else False if tint < -10 else None)
+        return found.pop() if len(found) == 1 else None
+
+    def purple_tile(self, img, x, y):
+        """列表上的小卡是否為紫底。只在很明顯時回傳 True，其餘點開後再看文字顏色。"""
+        px = img[y - 25:y + 50, x - 60:x + 61].astype(int)
+        tint = px[..., 0] - px[..., 1]
+        # 紫底約 0.38、金底不到 0.04；魔物圖案本身可能是紫的，所以還要確認沒有金底
+        return float((tint > 25).mean()) > 0.2 and float((tint < -10).mean()) < 0.3
+
+    def lock_scores(self, img, box=LOCK):
         """(未鎖模板分數, 已鎖模板分數, 亮黃色比例)"""
-        area = crop(img, LOCK)
+        area = crop(img, box)
         gray = cv2.cvtColor(area, cv2.COLOR_BGR2GRAY)
         a, b = (float(cv2.matchTemplate(gray, t, cv2.TM_CCOEFF_NORMED).max())
                 for t in (self.unlocked, self.locked))
@@ -121,9 +138,9 @@ class Vision:
         yellow = (px[..., 2] > 200) & (px[..., 1] > 190) & (px[..., 0] < 170)
         return a, b, float(yellow.mean())
 
-    def lock_state(self, img):
+    def lock_state(self, img, box=LOCK):
         """False=未鎖定、True=已鎖定、None=無法判斷；形狀與顏色必須一致。"""
-        a, b, yellow = self.lock_scores(img)
+        a, b, yellow = self.lock_scores(img, box)
         if a >= 0.9 and a > b + 0.02 and yellow < 0.01:
             return False
         if b >= 0.9 and b > a + 0.02 and yellow > 0.03:
@@ -142,7 +159,7 @@ class Vision:
             if position(cost, core["effect"], level, core["value"])[1] == "special":
                 other = parse_core(self.read(img, box)[0])
                 core["confirmed"] = (other["effect"], other["value"]) == (core["effect"], core["value"])
-        return {"name": name, "set": match_set(self.read(img, SET)[0]),
+        return {"name": name, "gold": self.gold_text(img), "set": match_set(self.read(img, SET)[0]),
                 "level": level, "cost": cost, "cores": cores,
                 "locked": self.lock_state(img)}
 

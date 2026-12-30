@@ -4,7 +4,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from organizer.vision import COL_X, GRID, LOCK, PITCH
+from organizer.vision import COL_X, GRID, LOCK, PITCH, SHOT
 
 FIX = Path(__file__).parent / "fixtures"
 FIRST_Y = 344
@@ -19,7 +19,11 @@ KINDS = {True: "影繪之武技", False: "影繪之共鳴"}
 
 
 class FakePhone:
-    def __init__(self, count=26, leave_after=None, dead_lock=False, same=False, dead_menu=False, height=1200):
+    def __init__(self, count=26, leave_after=None, dead_lock=False, same=False, dead_menu=False, height=1200,
+                 purple=()):
+        self.purple, self.opened = set(purple), []
+        self.purple_detail = cv2.imread(str(FIX / "purple_detail.png"))
+        purple_tile = cv2.imread(str(FIX / "purple_tile.png"))
         self.height, self.bottom = height, height - 175
         self.a = cv2.imread(str(FIX / "list_lv1.png"))
         self.b = cv2.imread(str(FIX / "detail_lv10.png"))
@@ -37,7 +41,7 @@ class FakePhone:
             x, y = src[i % 9]
             t = self.a[y - 84:y + 86, x - 71:x + 71].copy()
             t[60:110, 40:100] = rng.integers(0, 160, 3)
-            self.tiles.append(self.tiles[0] if same and i else t)
+            self.tiles.append(purple_tile if i in self.purple else self.tiles[0] if same and i else t)
 
     def kind(self, i):
         return i % 3 == 0        # 每三張有一張是 Lv10 櫻火龍
@@ -63,6 +67,8 @@ class FakePhone:
                 if i == self.sel:
                     cv2.rectangle(canvas, (x - 72, y - 86), (x + 72, y + 87), (90, 240, 240), 5)
         img[GRID[1]:self.bottom, GRID[0]:GRID[2]] = canvas[GRID[1]:self.bottom, GRID[0]:GRID[2]]
+        if self.sel in self.purple:
+            img[SHOT[1]:SHOT[3], SHOT[0]:SHOT[2]] = self.purple_detail
         if self.sel in self.locked:
             img[LOCK[1]:LOCK[3], LOCK[0]:LOCK[2]] = self.lock_icon
         if self.filter != "全部":
@@ -97,6 +103,7 @@ class FakePhone:
             cy = FIRST_Y + n // 3 * PITCH - self.scroll
             if abs(COL_X[n % 3] - x) < 71 and abs(cy - y) < 84:
                 self.sel = i
+                self.opened.append(i)
 
     def drag(self, x, y0, y1):
         if self.open:

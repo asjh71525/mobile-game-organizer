@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from organizer import rules
-from organizer.vision import COL_X, LOCK, Vision, match_set, find_selected, parse_core
+from organizer.vision import COL_X, LOCK, SHOT, Vision, match_set, find_selected, parse_core
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -16,7 +16,7 @@ def vision():
 
 
 def make(**kw):
-    item = {"name": "x", "set": "影繪之武技", "cost": 4, "level": 10, "locked": False,
+    item = {"name": "x", "set": "影繪之武技", "cost": 4, "level": 10, "locked": False, "gold": True,
             "cores": [{"effect": rules.CRIT, "value": 4.68}, {"effect": rules.CRIT, "value": 7.02}]}
     return {**item, **kw}
 
@@ -92,6 +92,50 @@ def test_uncertain_is_never_locked(change):
 
 def test_locked_is_left_alone():
     assert rules.evaluate(make(locked=True), rules.default_config())[0] == "locked"
+
+
+def test_only_certain_mismatch_is_extra():
+    cfg = rules.default_config()
+    cfg["mode"] = "all"
+    assert rules.evaluate(make(locked=True), cfg) == ("extra", "數值不在範圍")
+    cfg = rules.default_config()
+    cfg["combos"].remove("4|會心率+會心率")
+    assert rules.evaluate(make(locked=True), cfg) == ("extra", "組合未勾選")
+    cfg["sets"].remove("影繪之武技")
+    assert rules.evaluate(make(locked=True), cfg)[0] == "locked"
+
+
+@pytest.mark.parametrize("change", [
+    {"set": None}, {"level": None}, {"cost": None},
+    {"cores": [{"effect": rules.CRIT, "value": 7.62}, {"effect": rules.CRIT, "value": 7.02}]},
+    {"cores": [{"effect": rules.CRIT, "value": 5.00}, {"effect": rules.CRIT, "value": 3.46}]},
+    {"cores": [{"effect": None, "value": None}, {"effect": rules.CRIT, "value": 3.46}]},
+    {"level": 5, "cores": [{"effect": rules.CRIT, "value": 2.51}, {"effect": rules.CRIT, "value": 2.51}]}])
+def test_uncertain_is_never_extra(change):
+    cfg = rules.default_config()
+    cfg["combos"] = []
+    assert rules.evaluate(make(locked=True, **change), cfg)[0] == "locked"
+
+
+def test_only_gold_is_handled():
+    cfg = rules.default_config()
+    assert rules.evaluate(make(gold=False), cfg) == ("skip", "不是金色")
+    assert rules.evaluate(make(gold=None), cfg)[0] == "unsure"
+    for gold in (False, None):
+        assert rules.evaluate(make(gold=gold, locked=True), {**cfg, "combos": []})[0] == "locked"
+
+
+def test_gold_and_purple_colours(vision):
+    img = cv2.imread(str(FIX / "list_lv1.png"))
+    assert vision.gold_text(img) is True
+    assert not any(vision.purple_tile(img, x, y) for x, y in vision.cells(img))
+    x, y = vision.cells(img)[0]
+    img[y - 84:y + 86, x - 71:x + 71] = cv2.imread(str(FIX / "purple_tile.png"))
+    assert vision.purple_tile(img, x, y)
+    img[SHOT[1]:SHOT[3], SHOT[0]:SHOT[2]] = cv2.imread(str(FIX / "purple_detail.png"))
+    assert vision.gold_text(img) is False
+    img[SHOT[1]:SHOT[3], SHOT[0]:SHOT[2]] = 30
+    assert vision.gold_text(img) is None
 
 
 def test_dropped_characters():

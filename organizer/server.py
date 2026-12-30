@@ -18,8 +18,8 @@ from .vision import Vision
 
 PORT = 8765
 DATA = ROOT / "data"
-PAGE = Path(__file__).with_name("ui.html")
-STATUS = {"lock": "符合，未鎖定", "locked": "已鎖定", "skip": "不處理", "unsure": "待確認"}
+PAGE = Path(__file__).with_name("ui.html").read_text(encoding="utf-8")     # 啟動時就讀，網頁才會和程式同版本
+STATUS = {"lock": "符合，未鎖定", "locked": "已鎖定", "extra": "已鎖定，不符合", "skip": "不處理", "unsure": "待確認"}
 
 
 def load(name, default):
@@ -49,8 +49,12 @@ class App:
         out = []
         for i, item in enumerate(list(self.scanner.items)):
             state, why = rules.evaluate(item, self.cfg)
-            if item.get("new"):
+            if item.get("note"):
+                why = item["note"]
+            elif item.get("new"):
                 why = "這次鎖定的"
+            elif item.get("unlocked"):
+                why = f"這次解鎖的：{why}"
             cores = [{**c, "pos": rules.position(item["cost"], c["effect"], item["level"], c["value"])[0]}
                      for c in item["cores"]]
             out.append({**item, "id": i, "cores": cores, "state": state, "why": why})
@@ -115,6 +119,11 @@ class App:
             self.scanner.start(self.cfg, max(0, int(body.get("limit") or 0)))
         elif path == "/api/lock":
             self.scanner.start(self.cfg, max(0, int(body.get("limit") or 0)), lock=True)
+        elif path == "/api/unlock":
+            self.scanner.start(self.cfg, max(0, int(body.get("limit") or 0)), unlock=True)
+        elif path == "/api/alchemy":
+            colors = {"both": ("purple", "gold"), "purple": ("purple",), "gold": ("gold",)}[body["use"]]
+            self.scanner.start_alchemy(self.cfg, colors, max(0, int(body["batches"])))
         elif path == "/api/stop":
             self.scanner.stop()
         elif path == "/api/update/check":
@@ -160,7 +169,7 @@ def handler(app, port):
             path = self.path.split("?")[0]
             if path == "/":
                 meta = json.dumps(app.meta(), ensure_ascii=False).replace("<", "\\u003c")
-                page = PAGE.read_text(encoding="utf-8").replace("__META__", meta)
+                page = PAGE.replace("__META__", meta)
                 return self.send(200, page.encode(), "text/html; charset=utf-8")
             if path == "/api/state":
                 return self.send(200, app.state())
@@ -185,7 +194,7 @@ def handler(app, port):
                 return self.send(409, {"error": str(e)})
             except (KeyError, TypeError, ValueError):
                 return self.send(400, {"error": "設定內容不正確"})
-            self.send(200 if out else 404, out or {"error": "not found"})
+            self.send(200 if out else 404, out or {"error": "程式版本和網頁不同，請關掉黑色視窗後重開 start.bat"})
 
     return Handler
 

@@ -66,5 +66,8 @@ class Phone:
         steps += ["sleep 0.25", f"input motionevent MOVE {x} {y1}", f"input motionevent UP {x} {y1}"]
         self.shell("; ".join(steps))
 
+    def swipe(self, x, y0, y1, ms):
+        self.shell(f"input swipe {int(x)} {int(y0)} {int(x)} {int(y1)} {int(ms)}")
+
     def fling(self, x, y0, y1):
         self.shell(f"input swipe {x} {y0} {x} {y1} 150")

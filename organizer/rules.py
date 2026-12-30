@@ -74,12 +74,31 @@ def position(cost, effect, level, value):
 
 
 def evaluate(item, cfg):
-    """回傳 (狀態, 原因)。狀態：lock / locked / skip / unsure"""
-    if item["locked"] is True:
-        return "locked", "已鎖定"
+    """回傳 (狀態, 原因)。狀態：lock / locked / extra / skip / unsure
+
+    extra=已鎖定但確定不符合條件，只有這種才可以解鎖。
+    """
     if item["locked"] is None:
         return "unsure", "看不清鎖定狀態"
-    if item["set"] is None or item["cost"] not in TABLE or item["level"] is None:
+    state, why = judge(item, cfg)
+    if item["locked"] is False:
+        return state, why
+    if state == "lock":
+        return "locked", "已鎖定"
+    # Lv 2～9 的數值是推算的；非金色與套裝未勾選的不在處理範圍，都不解鎖
+    if state == "skip" and item["gold"] and item["level"] in (1, 10) and item["set"] in cfg["sets"]:
+        return "extra", why
+    return "locked", f"保留鎖定：{why}"
+
+
+def judge(item, cfg):
+    """不看鎖定狀態，只看是否符合條件。回傳 (lock / skip / unsure, 原因)"""
+    if item["gold"] is None:
+        return "unsure", "看不清是不是金色"
+    if not item["gold"]:
+        return "skip", "不是金色"
+    any_set = item.get("any_set")       # 鍊金的套裝是隨機的，只看數值
+    if item["set"] is None and not any_set or item["cost"] not in TABLE or item["level"] is None:
         return "unsure", "套裝、佔用或等級讀不清"
     cost, found = item["cost"], []
     for core in item["cores"]:
@@ -91,7 +110,7 @@ def evaluate(item, cfg):
         found.append((core["effect"], pos, kind))
     if len(found) != 2:
         return "unsure", "主詞條不足兩條"
-    if item["set"] not in cfg["sets"]:
+    if not any_set and item["set"] not in cfg["sets"]:
         return "skip", "套裝未勾選"
     if combo_key(cost, [f[0] for f in found]) not in cfg["combos"]:
         return "skip", "組合未勾選"

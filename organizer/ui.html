@@ -22,13 +22,15 @@ label.k{display:flex;gap:8px;align-items:center;padding:4px 0;cursor:pointer}
 .sl input::-webkit-slider-thumb{-webkit-appearance:none;pointer-events:auto;width:24px;height:24px;border-radius:50%;background:#fff;border:5px solid var(--c);cursor:grab}
 .sl input::-moz-range-thumb{pointer-events:auto;box-sizing:border-box;width:24px;height:24px;border-radius:50%;background:#fff;border:5px solid var(--c);cursor:grab}
 .seg button[aria-pressed=true]{background:#35506e;border-color:#7fb2ff}
-.go{background:#3f6b2c;border-color:#6a9a52}.s{color:var(--s);font-size:13px}#msg{min-height:21px}#err{color:#ff9b8c}
+.go{background:#3f6b2c;border-color:#6a9a52}.undo{background:#6b3a2c;border-color:#a3634f}.s{color:var(--s);font-size:13px}#msg{min-height:21px}#err{color:#ff9b8c}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-top:1px solid var(--b);text-align:left}th{color:var(--s);font-weight:400}
 td img{height:64px;display:block;border-radius:4px}.n{display:inline-block;width:32px;text-align:center;border-radius:6px;color:var(--c);font-size:18px;font-weight:700;margin:0;padding:0}
-.lock{color:var(--ok);font-weight:700}.unsure{color:var(--warn)}.wrap{overflow-x:auto}
+.lock{color:var(--ok);font-weight:700}.unsure,.extra{color:var(--warn)}.wrap{overflow-x:auto}
 </style></head><body><main>
 <div class="h"><h1>繪影整理工具 <span id="ver" class="s"></span></h1><div class="bar"><label for="limit">每個套裝只掃前</label><input id="limit" type="number" min="0" value="12" style="width:76px"><span>張（0 為全部）</span>
-<button id="lock" class="go">掃描並鎖定</button><button id="scan">只掃描不鎖定</button><button id="stop">停止</button></div></div>
+<button id="lock" class="go">掃描並鎖定</button><button id="scan">只掃描不鎖定</button><button id="unlock" class="undo">掃描並解鎖不符合的</button><button id="stop">停止</button></div></div>
+<div class="bar" style="margin:10px 0"><b>繪影鍊金</b><label for="use">材料</label><select id="use"><option value="both">先紫色，再金色</option><option value="gold">只用金色</option><option value="purple">只用紫色</option></select>
+<label for="batches">最多</label><input id="batches" type="number" min="0" value="1" style="width:76px"><span>批（一批最多 20 張，0 為用到完）</span><button id="alchemy" class="undo">開始鍊金</button></div>
 <div class="bar"><button id="ucheck">檢查更新</button><span id="utext" aria-live="polite"></span><button id="uapply" class="go" hidden>更新並重新啟動</button></div><div id="unotes" class="s" style="white-space:pre-wrap"></div>
 <div id="msg" aria-live="polite"></div><div id="err" role="alert"></div>
 <div class="cols">
@@ -63,7 +65,7 @@ M.sets.forEach(s=>box($('sets'),s,'sets',s));
 ['4','3','1'].forEach(c=>{const z=E('div','z z'+c);z.append(E('div','t','佔用 '+c));M.combos.filter(k=>k.startsWith(c+'|')).forEach(k=>box(z,k.slice(2).split('+').map(x=>SHORT[x]).join('＋'),'combos',k));$('combos').append(z);
 const y=E('div','z z'+c);y.append(E('div','t','佔用 '+c));Object.keys(M.table[c]).forEach(e=>slider(y,c,e));$('vals').append(y)});
 Object.entries(M.status).forEach(([k,v])=>{const o=E('option','','只看'+v);o.value=k;$('show').append(o)});
-function draw(){const c=S.config;$('msg').textContent=S.message;['scan','lock'].forEach(i=>$(i).disabled=S.running);$('stop').disabled=!S.running;$('utext').textContent=S.update.text;$('unotes').textContent=S.update.notes||'';$('uapply').hidden=!S.update.latest;$('uapply').disabled=S.running;
+function draw(){const c=S.config;$('msg').textContent=S.message;['scan','lock','unlock','alchemy'].forEach(i=>$(i).disabled=S.running);$('stop').disabled=!S.running;$('utext').textContent=S.update.text;$('unotes').textContent=S.update.notes||'';$('uapply').hidden=!S.update.latest;$('uapply').disabled=S.running;
 document.querySelectorAll('[data-list]').forEach(i=>i.checked=c[i.dataset.list].includes(i.dataset.key));
 if(!drag)sliders.forEach(f=>f());
 document.querySelectorAll('[data-lv]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.lv==lv));document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode==c.mode));
@@ -77,6 +79,8 @@ document.querySelectorAll('[data-lv]').forEach(b=>b.onclick=()=>{lv=+b.dataset.l
 const lim=()=>Math.max(0,parseInt($('limit').value)||0);
 $('scan').onclick=()=>call('/api/scan',{limit:lim()});$('stop').onclick=()=>call('/api/stop',{});$('show').onchange=draw;
 $('lock').onclick=()=>call('/api/lock',{limit:lim()});
+$('unlock').onclick=()=>{const n=lim();confirm('會掃描勾選的 '+S.config.sets.length+' 個套裝（'+(n?'每個套裝前 '+n+' 張':'全部')+'），把已鎖定但不符合目前條件的繪影解除鎖定。\n\n自己手動鎖定的也會解鎖。要開始嗎？')&&call('/api/unlock',{limit:n})};
+$('alchemy').onclick=()=>{const n=Math.max(0,parseInt($('batches').value)||0),u=$('use');confirm('⚠ 繪影鍊金會消耗繪影，無法復原！\n\n材料：所有未鎖定的 Lv 1 繪影（'+u.selectedOptions[0].text+'）\n數量：'+(n?'最多 '+n+' 批，共 '+n*20+' 張':'一直做到材料用完')+'\n每 5 張合成 1 張，每張花費 100 遊戲幣。\n\n新繪影不看套裝，組合與數值符合目前條件的會先上鎖；沒上鎖的金色新繪影，之後可能再被當成材料。\n\n想留的繪影都已經上鎖了嗎？')&&call('/api/alchemy',{use:u.value,batches:n})};
 $('csv').onclick=()=>location.href='/api/export.csv';$('psave').onclick=()=>{const name=$('pname').value.trim();name?call('/api/preset/save',{name}):$('err').textContent='請先輸入方案名稱'};$('pload').onclick=()=>$('plist').value&&call('/api/preset/load',{name:$('plist').value});
 $('ver').textContent='v'+M.version;$('ucheck').onclick=async()=>{$('utext').textContent='檢查中…';await call('/api/update/check',{})};
 $('uapply').onclick=async()=>{$('uapply').disabled=true;$('utext').textContent='更新中，請不要關閉黑色視窗…';await call('/api/update/apply',{});draw();if(!S.update.restarting)return;
