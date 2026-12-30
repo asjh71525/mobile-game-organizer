@@ -1,4 +1,4 @@
-"""繪影頁面的圖像辨識。所有座標以 2608x1200 橫向畫面為準。"""
+"""繪影頁面的圖像辨識。座標都是標準座標：2608 寬，高度至少 1200（見 layout.py）。"""
 import re
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -10,7 +10,7 @@ from rapidocr_onnxruntime import RapidOCR
 from .rules import CHARGE, CRIT, ELEM, SETS, position
 
 ASSETS = Path(__file__).resolve().parent / "assets"
-SIZE = (1200, 2608)
+WIDTH, MIN_HEIGHT = 2608, 1190
 
 # (x0, y0, x1, y1)
 FILTER = (440, 172, 780, 226)
@@ -22,13 +22,19 @@ CORES = [(1860, 292, 2210, 344), (1860, 368, 2210, 420)]
 CARD_CORES = [(1195, 803, 1470, 838), (1195, 843, 1470, 878)]   # 中央卡片上的同一組詞條
 SET = (1180, 756, 1480, 800)
 LOCK = (2345, 192, 2422, 266)
+LOCK_AT = (2362, 208)           # 鎖頭圖樣的左上角
 SHOT = (1850, 135, 2425, 430)
-GRID = (382, 262, 848, 1025)
+GRID = (382, 262, 848)          # 列表的左、上、右；下緣隨畫面高度改變
 
 COL_X = (457, 616, 773)
 PITCH = 188
 LV_DY = 72          # 「Lv」文字中心在格子中心下方的距離
-TAP_Y = (290, 985)  # 只點中心落在這範圍內的格子
+TAP_TOP = 290       # 格子中心至少要在這條線以下才點
+
+
+def grid(img):
+    """列表範圍；下方按鈕靠底，所以下緣固定離底部 175。"""
+    return (*GRID, img.shape[0] - 175)
 
 
 def crop(img, box):
@@ -66,13 +72,14 @@ class Vision:
         self.lv = cv2.imread(str(ASSETS / "lv.png"), cv2.IMREAD_GRAYSCALE)
         self.locked = cv2.imread(str(ASSETS / "locked.png"), cv2.IMREAD_GRAYSCALE)
         self.unlocked = cv2.imread(str(ASSETS / "unlocked.png"), cv2.IMREAD_GRAYSCALE)
+        self.arrow = cv2.imread(str(ASSETS / "arrow.png"), cv2.IMREAD_GRAYSCALE)
 
     def read(self, img, box):
         res, _ = self.ocr(crop(img, box), use_det=False, use_cls=False, use_rec=True)
         return (res[0][0].strip(), float(res[0][1])) if res else ("", 0.0)
 
     def is_list_page(self, img):
-        if img.shape[:2] != SIZE:
+        if img.shape[1] != WIDTH or img.shape[0] < MIN_HEIGHT:
             return False
         return self.filter_name(img) is not None and self.has_detail(img)
 
@@ -139,7 +146,7 @@ class Vision:
 
     def cells(self, img):
         """找出目前可點的格子中心 [(x, y)]，由上到下、由左到右。"""
-        area = cv2.cvtColor(crop(img, GRID), cv2.COLOR_BGR2GRAY)
+        area = cv2.cvtColor(crop(img, grid(img)), cv2.COLOR_BGR2GRAY)
         res = cv2.matchTemplate(area, self.lv, cv2.TM_CCOEFF_NORMED)
         h, w = self.lv.shape
         out = []
@@ -150,7 +157,7 @@ class Vision:
             res[max(0, y - h):y + h, max(0, x - w):x + w] = -1
             cx, cy = x + w // 2 + GRID[0], y + h // 2 + GRID[1] - LV_DY
             col = min(COL_X, key=lambda c: abs(c + 25 - cx))
-            if abs(col + 25 - cx) < 45 and TAP_Y[0] <= cy <= TAP_Y[1]:
+            if abs(col + 25 - cx) < 45 and TAP_TOP <= cy <= grid(img)[3] - 40:
                 out.append((col, cy))
         rows = []
         for x, y in sorted(out, key=lambda p: p[1]):
@@ -170,22 +177,20 @@ def same_header(a, b):
 
 def find_selected(img, x):
     """在 x 這一欄找黃色選取框的中心 y；找不到回傳 None。"""
-    edges = []
+    sides = []
     for side in (-72, 72):
-        strip = img[GRID[1]:GRID[3], x + side - 6:x + side + 7].astype(int)
+        strip = img[GRID[1]:grid(img)[3], x + side - 6:x + side + 7].astype(int)
         yellow = (strip[..., 2] > 170) & (strip[..., 1] > 170) & (strip[..., 0] < 150)
-        edges.append(yellow[:, int(yellow.sum(axis=0).argmax())])
-    # 框線上偶有一兩個像素的雜訊，補起 4 像素以內的缺口
-    solid = cv2.morphologyEx((edges[0] & edges[1]).astype(np.uint8).reshape(-1, 1), cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8))
-    both = np.concatenate([[0], solid.ravel().astype(int), [0]])
-    d = np.diff(both)
-    starts, ends = np.where(d == 1)[0], np.where(d == -1)[0]
-    if not len(starts):
-        return None
-    k = int((ends - starts).argmax())
-    if not 150 <= ends[k] - starts[k] <= 200:
-        return None
-    return GRID[1] + int(starts[k] + ends[k]) // 2
+        # 框線上偶有一兩個像素的雜訊，補起 4 像素以內的缺口
+        solid = cv2.morphologyEx(yellow.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8))
+        found = []
+        for col in solid.T:             # 卡片本身也是黃的，只認長度和格子一樣高的直線
+            d = np.diff(np.concatenate([[0], col.astype(int), [0]]))
+            found += [(a + b) / 2 for a, b in zip(np.where(d == 1)[0], np.where(d == -1)[0])
+                      if 150 <= b - a <= 200]
+        sides.append(found)
+    pairs = [(abs(a - b), (a + b) / 2) for a in sides[0] for b in sides[1] if abs(a - b) <= 8]
+    return GRID[1] + int(min(pairs)[1]) if pairs else None
 
 
 def selection_score(img, x, y):

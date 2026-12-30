@@ -19,7 +19,8 @@ KINDS = {True: "影繪之武技", False: "影繪之共鳴"}
 
 
 class FakePhone:
-    def __init__(self, count=26, leave_after=None, dead_lock=False, same=False, dead_menu=False):
+    def __init__(self, count=26, leave_after=None, dead_lock=False, same=False, dead_menu=False, height=1200):
+        self.height, self.bottom = height, height - 175
         self.a = cv2.imread(str(FIX / "list_lv1.png"))
         self.b = cv2.imread(str(FIX / "detail_lv10.png"))
         self.lock_icon = cv2.imread(str(FIX / "locked_lv10.png"))[LOCK[1]:LOCK[3], LOCK[0]:LOCK[2]]
@@ -45,22 +46,23 @@ class FakePhone:
         return [i for i in range(self.count) if self.filter in ("全部", KINDS[self.kind(i)])]
 
     def max_scroll(self):
-        return max(0, (len(self.view()) + 2) // 3 * PITCH - (GRID[3] - GRID[1]) + 10)
+        return max(0, (len(self.view()) + 2) // 3 * PITCH - (self.bottom - GRID[1]) + 10)
 
     def capture(self):
         if self.leave_after is not None and self.taps >= self.leave_after:
             return cv2.imread(str(FIX / "battle.png"))
         img = (self.b if self.kind(self.sel) else self.a).copy()
-        img[172:226, 440:780] = self.a[172:226, 440:780]
-        canvas = np.full((GRID[3] + 400, img.shape[1], 3), 25, np.uint8)
+        img = cv2.copyMakeBorder(img, 0, self.height - 1200, 0, 0, cv2.BORDER_REPLICATE)
+        img[160:240, 380:850] = self.a[160:240, 380:850]
+        canvas = np.full((self.bottom + 400, img.shape[1], 3), 25, np.uint8)
         for n, i in enumerate(self.view()):
             t = self.tiles[i]
             x, y = COL_X[n % 3], FIRST_Y + n // 3 * PITCH - self.scroll
-            if 100 < y < GRID[3] + 200:
+            if 100 < y < self.bottom + 200:
                 canvas[y - 84:y + 86, x - 71:x + 71] = t
                 if i == self.sel:
                     cv2.rectangle(canvas, (x - 72, y - 86), (x + 72, y + 87), (90, 240, 240), 5)
-        img[GRID[1]:GRID[3], GRID[0]:GRID[2]] = canvas[GRID[1]:GRID[3], GRID[0]:GRID[2]]
+        img[GRID[1]:self.bottom, GRID[0]:GRID[2]] = canvas[GRID[1]:self.bottom, GRID[0]:GRID[2]]
         if self.sel in self.locked:
             img[LOCK[1]:LOCK[3], LOCK[0]:LOCK[2]] = self.lock_icon
         if self.filter != "全部":
@@ -104,3 +106,33 @@ class FakePhone:
 
     def fling(self, x, y0, y1):
         self.scroll = max(0, self.scroll - 900)
+
+
+class OtherScreen(FakePhone):
+    """同一支模擬手機，但畫面換成另一種解析度與左右邊距。"""
+
+    def __init__(self, size, scale, left, right, **kw):
+        super().__init__(height=round(size[1] / scale), **kw)
+        self.size, self.scale = size, scale
+        self.zones = [(380, 1000, left), (1000, 1700, right // 2), (1700, 2608, right)]
+
+    def capture(self):
+        img = super().capture()
+        if img.shape[0] != self.height:
+            return img
+        out = np.full((self.height, round(self.size[0] / self.scale), 3), 25, np.uint8)
+        for x0, x1, dx in self.zones:
+            part = img[:, x0:min(x1, out.shape[1] - dx)]
+            out[:, x0 + dx:x0 + dx + part.shape[1]] = part
+        return cv2.resize(out, self.size, interpolation=cv2.INTER_AREA)
+
+    def ref(self, x, y):
+        x, y = x / self.scale, y / self.scale
+        dx = next(d for a, b, d in reversed(self.zones) if x >= a + d)
+        return x - dx, y
+
+    def tap(self, x, y):
+        super().tap(*self.ref(x, y))
+
+    def drag(self, x, y0, y1):
+        super().drag(x, round(y0 / self.scale), round(y1 / self.scale))

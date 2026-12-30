@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-.venv\Scripts\python.exe -m organizer.server
+.venv\Scripts\python.exe -m organizer.launch
 pause

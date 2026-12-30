@@ -4,13 +4,16 @@ import io
 import json
 import secrets
 import sys
+import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import rules
+from . import __version__, rules
 from .device import ROOT, DeviceError, Phone
+from .launch import RESTART
 from .scanner import Scanner
+from .update import Updater, UpdateError
 from .vision import Vision
 
 PORT = 8765
@@ -32,7 +35,9 @@ def save(name, value):
 
 
 class App:
-    def __init__(self, scanner):
+    def __init__(self, scanner, updater=None):
+        self.updater, self.update, self.restart = updater or Updater(), {"text": ""}, None
+        self.update_lock, self.updating = threading.Lock(), False
         self.scanner, self.token = scanner, secrets.token_urlsafe(24)
         try:
             self.cfg = rules.clean_config(load("config.json", None))
@@ -54,10 +59,10 @@ class App:
     def state(self):
         s = self.scanner
         return {"running": s.running, "message": s.message, "items": self.rows(),
-                "config": self.cfg, "presets": sorted(self.presets)}
+                "update": self.update, "config": self.cfg, "presets": sorted(self.presets)}
 
     def meta(self):
-        return {"token": self.token, "sets": rules.SETS, "table": rules.TABLE,
+        return {"token": self.token, "version": __version__, "sets": rules.SETS, "table": rules.TABLE,
                 "combos": rules.COMBOS, "status": STATUS}
 
     def csv(self):
@@ -70,7 +75,39 @@ class App:
                         b["effect"], b["value"], STATUS[r["state"]], r["why"]])
         return f.getvalue().encode("utf-8-sig")
 
+    def check_update(self, quiet=False):
+        with self.update_lock:
+            try:
+                info = self.updater.check()
+            except UpdateError as e:
+                self.update = {"text": "" if quiet else str(e)}
+                return
+            if info["latest"]:
+                self.update = {"text": f"有新版 {info['latest']}：需更新 {len(info['files'])} 個檔案，"
+                                       f"共 {info['size'] / 1024:.0f} KB", "latest": info["latest"], "notes": info["notes"]}
+            else:
+                self.update = {"text": "" if quiet else "已經是最新版"}
+
+    def apply_update(self):
+        with self.update_lock:
+            if self.scanner.running:
+                raise DeviceError("掃描中不能更新，請先停止")
+            self.updating = True
+            try:
+                self.updater.apply()
+            except UpdateError as e:
+                raise DeviceError(str(e))
+            finally:
+                self.updating = False
+            self.update = {"text": "更新完成，重新啟動中…", "restarting": True}
+        if self.restart:
+            threading.Timer(1, self.restart).start()
+
     def post(self, path, body):
+        if self.updating:
+            raise DeviceError("正在更新，請稍候")
+        if self.update.get("restarting"):
+            raise DeviceError("更新完成，重新啟動中…")
         if path == "/api/config":
             self.cfg = rules.clean_config(body)
             save("config.json", self.cfg)
@@ -80,6 +117,10 @@ class App:
             self.scanner.start(self.cfg, max(0, int(body.get("limit") or 0)), lock=True)
         elif path == "/api/stop":
             self.scanner.stop()
+        elif path == "/api/update/check":
+            self.check_update()
+        elif path == "/api/update/apply":
+            self.apply_update()
         elif path == "/api/preset/save":
             name = str(body["name"]).strip()[:40]
             if not name:
@@ -152,13 +193,22 @@ def handler(app, port):
 def main():
     app = App(Scanner(Phone, Vision()))
     server = ThreadingHTTPServer(("127.0.0.1", PORT), handler(app, PORT))
-    print(f"繪影整理工具：http://127.0.0.1:{PORT}（關閉此視窗即結束）", flush=True)
+    code = []
+
+    def restart():
+        code.append(RESTART)
+        server.shutdown()
+    app.restart = restart
+    threading.Thread(target=app.check_update, args=(True,), daemon=True).start()
+    print(f"繪影整理工具 {__version__}：http://127.0.0.1:{PORT}（關閉此視窗即結束）", flush=True)
     if "--no-browser" not in sys.argv:
         webbrowser.open(f"http://127.0.0.1:{PORT}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    server.server_close()
+    sys.exit(code[0] if code else 0)
 
 
 if __name__ == "__main__":

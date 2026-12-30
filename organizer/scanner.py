@@ -5,9 +5,10 @@ import time
 import cv2
 import numpy as np
 
-from .device import DeviceError
+from .device import ROOT, DeviceError
+from .layout import prepare
 from .rules import evaluate
-from .vision import FILTER, GRID, LOCK, PITCH, SHOT, crop, find_selected, same_header
+from .vision import FILTER, LOCK, PITCH, SHOT, crop, grid, find_selected, same_header
 
 MID_X = 616
 
@@ -22,8 +23,8 @@ def signature(item):
 
 
 class Scanner:
-    def __init__(self, phone_factory, vision, wait=0.35):
-        self.phone_factory, self.vision, self.wait = phone_factory, vision, wait
+    def __init__(self, phone_factory, vision, wait=0.35, folder=ROOT / "data" / "layouts"):
+        self.phone_factory, self.vision, self.wait, self.folder = phone_factory, vision, wait, folder
         self.items, self.shots, self.filter = [], [], None
         self.running, self.message, self.locked_count = False, "尚未掃描", 0
         self.stop_flag = threading.Event()
@@ -39,6 +40,9 @@ class Scanner:
             self.running, self.message, self.locked_count = True, "準備中…", 0
             self.stop_flag.clear()
         threading.Thread(target=self._thread, args=(cfg, limit, lock), daemon=True).start()
+
+    def say(self, text):
+        self.message = text
 
     def stop(self):
         self.stop_flag.set()
@@ -118,7 +122,7 @@ class Scanner:
             self.phone.fling(MID_X, 420, 950)
             time.sleep(0.6)
             after = self.frame()
-            if np.abs(crop(before, GRID).astype(int) - crop(after, GRID)).mean() < 3:
+            if np.abs(crop(before, grid(before)).astype(int) - crop(after, grid(after))).mean() < 3:
                 return after
             before = after
         raise DeviceError("無法捲到列表頂端")
@@ -156,7 +160,7 @@ class Scanner:
         raise DeviceError("按下鎖定後無法確認結果")
 
     def run(self, cfg, limit=0, lock=False):
-        self.phone = self.phone_factory()
+        self.phone = prepare(self.phone_factory(), self.vision, self.folder, self.say)
         self.items, self.shots, self.locked_count = [], [], 0
         self.shifts = []
         for i, name in enumerate(cfg["sets"], 1):
@@ -192,7 +196,7 @@ class Scanner:
                 raise DeviceError("找不到任何繪影")
             # 追蹤剛點選那張的選取框；比對畫面內容會被長得一樣的卡片誤導
             before = find_selected(self.frame(), x)
-            self.phone.drag(MID_X, 900, 480)
+            self.phone.drag(MID_X, grid(img)[3] - 125, 480)
             time.sleep(0.5)
             img = self.frame()
             after = find_selected(img, x)
