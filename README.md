@@ -2,6 +2,14 @@
 
 讀取手機上的繪影列表，依套裝、主詞條組合與數值篩選，並鎖定符合條件的繪影。
 
+## 免安裝版（建議）
+
+1. 到 [發布頁](https://github.com/asjh71525/mobile-game-organizer/releases/latest) 下載 `mobile-game-organizer-…-win64.zip`，**整個解壓縮**。
+2. 手機接上 USB 並開啟偵錯，遊戲停在繪影列表。
+3. 雙擊 `繪影整理工具.exe`。Windows 若跳出「已保護您的電腦」，按「其他資訊 → 仍要執行」。
+
+不用安裝 Python 或 scrcpy。之後按「檢查更新」只會下載有變動的檔案。
+
 ## 使用
 
 1. 手機接上 USB 並開啟偵錯，把遊戲停在繪影列表，上方的佔用選「全部」。
@@ -18,7 +26,7 @@
 
 GitHub 專案是私人的時候，電腦要先用 GitHub CLI 登入有權限的帳號（`gh auth login`）才能更新。
 
-發布新版：修改 `organizer/__init__.py` 的版本號、提交並推送，再執行 `gh release create vX.Y.Z --notes "更新內容"`。
+發布新版：修改 `organizer/__init__.py` 的版本號、提交並推送，執行 `.venv\Scripts\python.exe packaging/build.py`，再執行 `gh release create vX.Y.Z build/mobile-game-organizer-vX.Y.Z-win64.zip --notes "更新內容"`。
 
 ## 規則
 
@@ -32,7 +40,7 @@ GitHub 專案是私人的時候，電腦要先用 GitHub CLI 登入有權限的�
 
 已用同一支手機模擬測試：2608×1200、2400×1080、1920×1080、1600×720、2048×1536。
 
-## 安裝
+## 從原始碼安裝
 
 需要 Windows 與 Python 3.11。先下載 [scrcpy](https://github.com/Genymobile/scrcpy/releases) 的 Windows 版，解壓縮到這個資料夾（會用到裡面的 `adb.exe`），再執行：
 

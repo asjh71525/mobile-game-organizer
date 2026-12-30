@@ -10,7 +10,7 @@ from organizer.update import REPO, UpdateError, Updater, allowed, blob_sha, rest
 
 OLD = {"organizer/a.py": b"x = 1\r\n", "organizer/b.py": b"y = 1\n", "README.md": b"old\n"}
 NEW = {"organizer/a.py": b"x = 1\n", "organizer/b.py": b"y = 2\n", "organizer/assets/new.png": b"\x89PNG",
-       "README.md": b"old\n", "tests/big.png": b"0" * 9999, "data/config.json": b"{}"}
+       "README.md": b"old\n", "start.bat": b"new", "tests/big.png": b"0" * 9999, "data/config.json": b"{}"}
 
 
 @pytest.fixture
@@ -79,6 +79,7 @@ def test_downloads_only_changed_files(root, github):
     assert sum(p.startswith("/git/blobs/") for p in github.asked) == 2
     assert (root / "organizer/b.py").read_bytes() == b"y = 2\n"
     assert (root / "organizer/assets/new.png").exists() and not (root / "tests").exists()
+    assert not (root / "start.bat").exists()      # 免安裝版沒有的檔案不補
     assert (root / "data/config.json").read_bytes() == b"mine"
     assert restore(root) and (root / "organizer/b.py").read_bytes() == b"y = 1\n"
     assert not (root / "organizer/assets/new.png").exists() and not restore(root)

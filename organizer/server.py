@@ -190,9 +190,20 @@ def handler(app, port):
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = False      # Windows 上開著會讓兩個程式同時占用同一個埠
+
+
 def main():
     app = App(Scanner(Phone, Vision()))
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), handler(app, PORT))
+    try:
+        server = Server(("127.0.0.1", PORT), handler(app, PORT))
+    except OSError:
+        print(f"工具已經開著了：http://127.0.0.1:{PORT}（若不是，請關閉占用 {PORT} 埠的程式）", flush=True)
+        if "--no-browser" in sys.argv:
+            sys.exit(1)
+        webbrowser.open(f"http://127.0.0.1:{PORT}")
+        return
     code = []
 
     def restart():

@@ -156,3 +156,11 @@ def test_selection_frame_with_noisy_pixel():
     img[880, :600] = 25        # 真機上出現過的 1 像素斷點
     assert abs(find_selected(img, 616) - 910) <= 3
     assert find_selected(img, 457) is None
+
+
+def test_templates_load_from_chinese_path(tmp_path):
+    from organizer.vision import ASSETS, load_gray
+    folder = tmp_path / "朋友 測試"
+    folder.mkdir()
+    (folder / "鎖.png").write_bytes((ASSETS / "locked.png").read_bytes())
+    assert load_gray(folder / "鎖.png").shape == (42, 42)

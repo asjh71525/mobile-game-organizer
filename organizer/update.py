@@ -102,7 +102,9 @@ class Updater:
             raise UpdateError("讀不到新版的檔案清單")
         files = [{"path": t["path"], "sha": t["sha"], "size": t["size"]} for t in tree["tree"]
                  if t["type"] == "blob" and t["mode"] in ("100644", "100755") and allowed(t["path"])
-                 and not same(self.root / t["path"], t["sha"])]
+                 and not same(self.root / t["path"], t["sha"])
+                 # 免安裝版沒有 start.bat，不要補進去
+                 and (t["path"] not in EXTRA or (self.root / t["path"]).exists())]
         out.update(latest=tag.lstrip("v"), tag=tag, notes=(release.get("body") or "")[:2000],
                    files=files, size=sum(f["size"] for f in files))
         self.info = out

@@ -66,13 +66,18 @@ def parse_core(text):
     return {"effect": effect, "value": value, "text": text}
 
 
+def load_gray(path):
+    """cv2.imread 在 Windows 讀不了中文路徑，所以自己讀檔再解碼。"""
+    return cv2.imdecode(np.frombuffer(Path(path).read_bytes(), np.uint8), cv2.IMREAD_GRAYSCALE)
+
+
 class Vision:
     def __init__(self):
         self.ocr = RapidOCR()
-        self.lv = cv2.imread(str(ASSETS / "lv.png"), cv2.IMREAD_GRAYSCALE)
-        self.locked = cv2.imread(str(ASSETS / "locked.png"), cv2.IMREAD_GRAYSCALE)
-        self.unlocked = cv2.imread(str(ASSETS / "unlocked.png"), cv2.IMREAD_GRAYSCALE)
-        self.arrow = cv2.imread(str(ASSETS / "arrow.png"), cv2.IMREAD_GRAYSCALE)
+        self.lv = load_gray(ASSETS / "lv.png")
+        self.locked = load_gray(ASSETS / "locked.png")
+        self.unlocked = load_gray(ASSETS / "unlocked.png")
+        self.arrow = load_gray(ASSETS / "arrow.png")
 
     def read(self, img, box):
         res, _ = self.ocr(crop(img, box), use_det=False, use_cls=False, use_rec=True)
