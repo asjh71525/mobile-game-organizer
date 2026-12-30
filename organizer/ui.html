@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>繪影整理工具</title>
+<style>
+:root{color-scheme:dark;--bg:#171814;--p:#22241e;--b:#3b3e34;--t:#eeeadd;--s:#aaa796;--ok:#8fd16a;--warn:#f0b45a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:14px/1.5 "Microsoft JhengHei UI",sans-serif}
+main{max-width:1200px;margin:auto;padding:16px}h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
+button,input[type=number],input[type=text],select{background:#2d3028;color:var(--t);border:1px solid var(--b);border-radius:6px;padding:6px 10px;font:inherit}
+button{cursor:pointer}button:hover{border-color:#777}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid #7fb2ff;outline-offset:1px}
+.bar,.h{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.h{justify-content:space-between;margin-bottom:10px}
+.panel{background:var(--p);border:1px solid var(--b);border-radius:10px;padding:14px}
+.cols{display:grid;grid-template-columns:200px 240px minmax(0,1fr);gap:12px;margin:12px 0;align-items:start}
+@media(max-width:820px){.cols{grid-template-columns:1fr}}
+label.k{display:flex;gap:8px;align-items:center;padding:4px 0;cursor:pointer}
+.z{border-radius:8px;padding:10px;margin-bottom:10px}.z4{--c:#f2cc55;background:#3a331a}.z3{--c:#c6a5f5;background:#30283d}.z1{--c:#6fd8c8;background:#1b3632}
+.t{color:var(--c);font-size:20px;font-weight:700}
+.top{display:flex;justify-content:space-between;margin-top:6px}.top b{color:var(--c)}
+.sl{position:relative;height:56px;margin:0 22px 6px}.sl>*{position:absolute}
+.sl .node{top:0;transform:translateX(-50%);background:none;border:0;padding:0 4px;color:var(--s)}.sl .node.in{color:var(--c);font-weight:700}
+.sl .rail,.sl .fill{top:36px;height:8px;border-radius:4px;background:#0006;left:0;right:0}.sl .fill{background:var(--c);right:auto}
+.sl .dot{top:32px;width:16px;height:16px;border-radius:50%;transform:translateX(-50%);background:var(--p);border:2px solid #777}.sl .dot.in{background:var(--c);border-color:var(--c)}
+.sl input{-webkit-appearance:none;appearance:none;background:none;left:-12px;width:calc(100% + 24px);top:28px;height:24px;margin:0;pointer-events:none}
+.sl input::-webkit-slider-thumb{-webkit-appearance:none;pointer-events:auto;width:24px;height:24px;border-radius:50%;background:#fff;border:5px solid var(--c);cursor:grab}
+.sl input::-moz-range-thumb{pointer-events:auto;box-sizing:border-box;width:24px;height:24px;border-radius:50%;background:#fff;border:5px solid var(--c);cursor:grab}
+.seg button[aria-pressed=true]{background:#35506e;border-color:#7fb2ff}
+.go{background:#3f6b2c;border-color:#6a9a52}.s{color:var(--s);font-size:13px}#msg{min-height:21px}#err{color:#ff9b8c}
+table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-top:1px solid var(--b);text-align:left}th{color:var(--s);font-weight:400}
+td img{height:64px;display:block;border-radius:4px}.n{display:inline-block;width:32px;text-align:center;border-radius:6px;color:var(--c);font-size:18px;font-weight:700;margin:0;padding:0}
+.lock{color:var(--ok);font-weight:700}.unsure{color:var(--warn)}.wrap{overflow-x:auto}
+</style></head><body><main>
+<div class="h"><h1>繪影整理工具</h1><div class="bar"><label for="limit">每個套裝只掃前</label><input id="limit" type="number" min="0" value="12" style="width:76px"><span>張（0 為全部）</span>
+<button id="lock" class="go">掃描並鎖定</button><button id="scan">只掃描不鎖定</button><button id="stop">停止</button></div></div>
+<div id="msg" aria-live="polite"></div><div id="err" role="alert"></div>
+<div class="cols">
+<section class="panel"><div class="h"><h2>1. 套裝</h2><button data-all="sets">全選／清除</button></div><div id="sets"></div></section>
+<section class="panel"><div class="h"><h2>2. 主詞條組合</h2><button data-all="combos">全選／清除</button></div><div id="combos"></div></section>
+<section class="panel"><div class="h"><h2>3. 數值範圍</h2><div class="bar seg"><button data-lv="0">Lv 1</button><button data-lv="1">Lv 10</button></div></div><div id="vals"></div>
+<div class="bar seg"><button data-mode="any">任一條在範圍內</button><button data-mode="all">兩條都在範圍內</button></div></section></div>
+<section class="panel"><div class="h"><h2>結果</h2><span id="sum" class="s"></span></div>
+<div class="bar" style="margin-bottom:10px"><button id="csv">匯出表格</button>
+<input id="pname" type="text" maxlength="40" placeholder="方案名稱" aria-label="方案名稱" style="width:130px"><button id="psave">儲存方案</button>
+<select id="plist" aria-label="已存方案"></select><button id="pload">載入</button>
+<select id="show" aria-label="顯示哪些結果"><option value="">顯示全部</option></select></div>
+<div class="wrap"><table><thead><tr><th>#</th><th>佔用</th><th>遊戲畫面</th><th>套裝</th><th>等級</th><th>主詞條</th><th>結果</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+</main><script>
+const M=__META__,$=i=>document.getElementById(i),E=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const SHORT={'會心率':'會心','屬性傷害':'屬傷','奧義充能效率':'充能'};let S,lv=0,drawn='';
+async function call(path,body){$('err').textContent='';try{const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'X-Token':M.token},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw Error(j.error);if(drag)j.config=S.config;S=j;draw()}catch(e){$('err').textContent=e.message==='Failed to fetch'?'工具已關閉，請重新啟動':e.message}}
+const push=()=>call('/api/config',S.config);
+function box(p,text,list,key){const l=E('label','k'),i=E('input');i.type='checkbox';i.dataset.list=list;i.dataset.key=key;i.onchange=()=>{const a=S.config[list];i.checked?a.push(key):a.splice(a.indexOf(key),1);push()};l.append(i,E('span','',text));p.append(l)}
+const at=(a,p)=>{const i=Math.min(2,Math.floor(p));return a[i]+(a[i+1]-a[i])*(p-i)},sliders=[];let drag=false;
+function slider(p,c,e){const key=c+'|'+e,top=E('div','top'),out=E('b'),w=E('div','sl'),fill=E('div','fill'),nodes=[],dots=[],ins=[];
+top.append(E('span','',e),out);w.append(E('div','rail'),fill);
+const set=(h,v)=>{const g=S.config.range[key];g[h]=h?Math.max(g[0],Math.min(3,v)):Math.min(g[1],Math.max(0,v));paint()};
+for(let k=0;k<4;k++){const d=E('div','dot'),b=E('button','node');d.style.left=b.style.left=k/3*100+'%';b.title='把最近的把手移到這裡';b.onclick=()=>{const g=S.config.range[key];set(k<g[0]?0:k>g[1]?1:(k-g[0]<=g[1]-k?0:1),k);push()};nodes.push(b);dots.push(d);w.append(d,b)}
+[0,1].forEach(h=>{const i=E('input');Object.assign(i,{type:'range',min:0,max:3,step:0.01});i.setAttribute('aria-label','佔用 '+c+' '+e+(h?' 上限':' 下限'));
+i.oninput=()=>{drag=true;let v=+i.value,n=Math.round(v);if(Math.abs(v-n)<0.07)v=n;set(h,v)};i.onchange=()=>{drag=false;push()};
+i.onkeydown=x=>{const d={ArrowRight:.1,ArrowUp:.1,ArrowLeft:-.1,ArrowDown:-.1}[x.key];if(d){x.preventDefault();set(h,Math.round((S.config.range[key][h]+d)*100)/100);push()}};ins.push(i);w.append(i)});
+const paint=()=>{const g=S.config.range[key],a=M.table[c][e][lv],t=g.map(v=>at(a,v).toFixed(2));out.textContent=t[0]===t[1]?'只要 '+t[0]+'%':t[0]+'～'+t[1]+'%';fill.style.left=g[0]/3*100+'%';fill.style.width=(g[1]-g[0])/3*100+'%';
+nodes.forEach((b,k)=>{const on=k>=g[0]&&k<=g[1];b.textContent=a[k].toFixed(2);b.className='node'+(on?' in':'');dots[k].className='dot'+(on?' in':'')});ins.forEach((i,h)=>{i.value=g[h];i.setAttribute('aria-valuetext',t[h]+'%')});ins[0].style.zIndex=g[0]>1.5?2:1;ins[1].style.zIndex=g[0]>1.5?1:2};
+sliders.push(paint);p.append(top,w)}
+M.sets.forEach(s=>box($('sets'),s,'sets',s));
+['4','3','1'].forEach(c=>{const z=E('div','z z'+c);z.append(E('div','t','佔用 '+c));M.combos.filter(k=>k.startsWith(c+'|')).forEach(k=>box(z,k.slice(2).split('+').map(x=>SHORT[x]).join('＋'),'combos',k));$('combos').append(z);
+const y=E('div','z z'+c);y.append(E('div','t','佔用 '+c));Object.keys(M.table[c]).forEach(e=>slider(y,c,e));$('vals').append(y)});
+Object.entries(M.status).forEach(([k,v])=>{const o=E('option','','只看'+v);o.value=k;$('show').append(o)});
+function draw(){const c=S.config;$('msg').textContent=S.message;['scan','lock'].forEach(i=>$(i).disabled=S.running);$('stop').disabled=!S.running;
+document.querySelectorAll('[data-list]').forEach(i=>i.checked=c[i.dataset.list].includes(i.dataset.key));
+if(!drag)sliders.forEach(f=>f());
+document.querySelectorAll('[data-lv]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.lv==lv));document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode==c.mode));
+const n=k=>S.items.filter(i=>i.state==k).length;$('sum').textContent=Object.entries(M.status).map(([k,v])=>v+' '+n(k)).join('　')+'　共 '+S.items.length+' 張';
+const pl=JSON.stringify(S.presets);if($('plist').dataset.v!==pl){$('plist').dataset.v=pl;$('plist').replaceChildren(...S.presets.map(p=>{const o=E('option','',p);o.value=p;return o}))}
+const key=JSON.stringify(S.items)+$('show').value;if(key===drawn)return;drawn=key;
+$('rows').replaceChildren(...S.items.filter(i=>!$('show').value||i.state==$('show').value).map(i=>{const r=E('tr'),td=x=>{const d=E('td');d.append(x);r.append(d)};td(i.id+1);td(i.cost?E('span','n z'+i.cost,i.cost):'？');const g=E('img');g.src='/api/shot/'+i.id+'?'+encodeURIComponent(i.name+i.level);g.alt=i.name;td(g);td(i.set||'？');td(i.level??'？');
+const d=E('div');i.cores.forEach(x=>d.append(E('div','',(x.effect||'？')+' '+(x.value==null?'？':x.value.toFixed(2)+'%')+(x.pos==null?'':Number.isInteger(x.pos)?'（節點 '+(x.pos+1)+'）':'（節點 '+(Math.floor(x.pos)+1)+'～'+(Math.floor(x.pos)+2)+' 之間）'))));td(d);const st=E('div');st.append(E('div',i.state,M.status[i.state]),E('div','s',i.why));td(st);return r}))}
+document.querySelectorAll('[data-all]').forEach(b=>b.onclick=()=>{const k=b.dataset.all;S.config[k]=S.config[k].length==M[k].length?[]:[...M[k]];push()});
+document.querySelectorAll('[data-lv]').forEach(b=>b.onclick=()=>{lv=+b.dataset.lv;draw()});document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{S.config.mode=b.dataset.mode;push()});
+const lim=()=>Math.max(0,parseInt($('limit').value)||0);
+$('scan').onclick=()=>call('/api/scan',{limit:lim()});$('stop').onclick=()=>call('/api/stop',{});$('show').onchange=draw;
+$('lock').onclick=()=>call('/api/lock',{limit:lim()});
+$('csv').onclick=()=>location.href='/api/export.csv';$('psave').onclick=()=>{const name=$('pname').value.trim();name?call('/api/preset/save',{name}):$('err').textContent='請先輸入方案名稱'};$('pload').onclick=()=>$('plist').value&&call('/api/preset/load',{name:$('plist').value});
+call('/api/state');setInterval(()=>S?.running&&call('/api/state'),1000);
+</script></body></html>
