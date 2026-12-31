@@ -73,7 +73,7 @@ def load_gray(path):
 
 class Vision:
     def __init__(self):
-        self.ocr = RapidOCR()
+        self.ocr = RapidOCR(intra_op_num_threads=4)     # 預設會用光所有 CPU，反而比較慢
         self.lv = load_gray(ASSETS / "lv.png")
         self.locked = load_gray(ASSETS / "locked.png")
         self.unlocked = load_gray(ASSETS / "unlocked.png")

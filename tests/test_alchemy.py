@@ -1,7 +1,7 @@
 import cv2
 import pytest
 
-from fake_game import FIX, FakeGame
+from fake_game import FIX, FakeGame, OtherGame
 from fake_phone import KINDS
 from organizer import rules, scanner as mod
 from organizer.alchemy import Alchemist
@@ -38,6 +38,12 @@ def test_pages_are_recognised(vision, name):
     game = Game(FakeGame(name), vision, lambda: None)
     game.phone.capture = lambda: cv2.imread(str(FIX / f"page_{name}.jpg"))
     assert game.look().name == name
+
+
+def test_result_page_with_misread_text(vision):
+    """1920×1080 真機上，底部小字固定被讀成這樣。"""
+    game = Game(FakeGame("result"), vision, lambda: None)
+    assert game.identify(game.capture(), [("點選空自處關", 1200, 1270)]) == "result"
 
 
 def test_walk_both_ways(vision):
@@ -142,3 +148,37 @@ def test_selected_mark_is_seen_when_cut_off(vision):
 def test_needs_a_combo(vision):
     with pytest.raises(DeviceError):
         mod.Scanner(None, vision).start_alchemy({**CFG, "combos": []}, ("gold",), 1)
+
+
+# (解析度, 介面比例, 左側位移, 右側位移)：16:9、4:3 平板、20:9、低解析度
+SCREENS = [((1920, 1080), .8, -13, -208), ((2048, 1536), 2048 / 2400, -13, -208),
+           ((2400, 1080), .9, 0, 59), ((1600, 720), .6, 0, 59)]
+
+
+@pytest.mark.parametrize("screen", SCREENS, ids=lambda s: "%dx%d" % s[0])
+def test_other_screen_walks(vision, screen):
+    fake = OtherGame(*screen)
+    game = Game(fake, vision, lambda: None)
+    for page in ("list", "alchemy", "list"):
+        game.goto(page)
+        assert fake.page == page
+
+
+@pytest.mark.parametrize("screen", SCREENS, ids=lambda s: "%dx%d" % s[0])
+def test_other_screen_alchemy(vision, screen):
+    """排序、捲動、只放 Lv 1、合成後上鎖，在其他解析度也要一樣。"""
+    materials = [("purple", 1)] * 3 + [("gold", 5)] + [("gold", 1)] * 24
+    fake = OtherGame(*screen, materials=materials, results=[GOOD, BAD, HIDDEN, ODD])
+    fake.desc = False                               # 一開始紫色在前，必須按到排序方向的按鈕
+    s = alchemy(vision, fake, ("gold",))
+    assert [len(b) for b in fake.used] == [20]
+    assert all(m["color"] == "gold" and m["level"] == 1 for m in fake.used[0])
+    assert fake.locked == [GOOD, HIDDEN, ODD] and fake.page == "alchemy"
+    assert [i["cost"] for i in s.items] == [4, 4, 3, 1]
+
+
+@pytest.mark.parametrize("screen", SCREENS, ids=lambda s: "%dx%d" % s[0])
+def test_other_screen_only_level_one(vision, screen):
+    fake = OtherGame(*screen, "alchemy", [("gold", n) for n in range(1, 10)])
+    a = Alchemist(mod.Scanner(None, vision), fake)
+    assert [t["lv1"] for t in a.tiles(a.game.capture())] == [True] + [False] * 8

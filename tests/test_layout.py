@@ -77,3 +77,16 @@ def test_scan_and_lock_on_other_screen(vision, tmp_path, size, scale, left, righ
     assert [i["set"] for i in s.items] == [KINDS[True]] * 10 + [KINDS[False]] * 20
     assert {i for i in range(30) if phone.kind(i)} <= phone.locked
     assert len(phone.locked) == s.locked_count
+
+
+def test_unlock_on_other_screen(vision, tmp_path):
+    """在 16:9 畫面上只解鎖組合不符合的，符合的保持鎖定。"""
+    phone = OtherScreen((1920, 1080), .8, -13, -210, count=12)
+    phone.locked = set(range(12))
+    cfg = {**rules.default_config(), "sets": [KINDS[True], KINDS[False]]}
+    s = mod.Scanner(lambda: phone, vision, folder=tmp_path)
+    s.run(cfg, limit=1)
+    cost, cores = s.items[0]["cost"], [c["effect"] for c in s.items[0]["cores"]]
+    s.run({**cfg, "combos": [c for c in cfg["combos"] if c != rules.combo_key(cost, cores)]}, unlock=True)
+    assert phone.locked == {i for i in range(12) if not phone.kind(i)}
+    assert s.unlocked_count == 4

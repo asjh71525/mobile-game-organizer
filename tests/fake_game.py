@@ -3,12 +3,13 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from fake_phone import FIX, FakePhone
+from fake_phone import FIX, FakePhone, OtherScreen
 from organizer import rules
 
 SHOW = {rules.CRIT: "會心率", rules.ELEM: "屬性傷害", rules.CHARGE: "奧義蓄能效率"}
 LOCK_BOX = (slice(82, 166), slice(1558, 1642))
 PITCH, TOP = 155, 190
+PANEL = (1094, 75, 1769, 1120)      # 點材料時跳出的詳情面板，置中
 
 
 def load(name):
@@ -37,7 +38,8 @@ class FakeGame:
         self.results, self.sel, self.used, self.locked, self.opened = list(results), [], [], [], []
         self.desc, self.scroll, self.new, self.open = True, 0, [], None
         self.low, self.toast = False, 0     # 詳情視窗捲到下面了嗎；「已鎖定」橫幅還會出現在幾張截圖上
-        self.phone = FakePhone(14)
+        self.panel = False
+        self.phone, self.extra = FakePhone(14), 0      # extra：畫面比 1200 高多少，清單會跟著變長
 
     # ---- 畫面 ----
     def order(self):
@@ -46,7 +48,7 @@ class FakeGame:
         return gold + rest if self.desc else rest + gold
 
     def max_scroll(self):
-        return max(0, (len(self.materials) + 1) // 2 * PITCH - 850)
+        return max(0, (len(self.materials) + 1) // 2 * PITCH - 850 - self.extra)
 
     def capture(self):
         if self.page == "list":
@@ -62,7 +64,7 @@ class FakeGame:
         canvas = np.full((2400, 870, 3), 25, np.uint8)
         for n, m in enumerate(self.order()):
             y, x = n // 2 * PITCH - self.scroll + 400, n % 2 * 425
-            if not 100 < y < 1400:
+            if not 100 < y < 2200:
                 continue
             cell = (self.gold_cell if m["color"] == "gold" else self.purple_cell).copy()
             if m["level"] != 1:
@@ -71,7 +73,10 @@ class FakeGame:
             canvas[y:y + 150, x:x + 425] = cell
             if m["id"] in self.sel:
                 canvas[y:y + 41, x + 381:x + 423] = (60, 60, 190)
+        self.strip = canvas[400:400 + 1045 - TOP + self.extra, :855]
         img[TOP:1045, 195:1050] = canvas[400:400 + 1045 - TOP, :855]
+        if self.panel:
+            img[PANEL[1]:PANEL[3], PANEL[0]:PANEL[2]] = 35
         n = len(self.sel)
         img[445:495, 1850:2425] = 25
         text = [(f"鍊金值: {n * 100}/{max(5, (n + 4) // 5 * 5) * 100}", 2000, 470, 32, (230,) * 3),
@@ -179,8 +184,15 @@ class FakeGame:
             if len(self.sel) >= 5:
                 self.page = "confirm"
         elif 195 < x < 1040 and TOP < y < 1045:
+            self.tap_tile(x, y)
+        elif not (PANEL[0] < x < PANEL[2] and PANEL[1] < y < PANEL[3]):
+            self.panel = self.panel == "opening"
+
+    def tap_tile(self, x, y):
+        if 195 < x < 1040:
             n = int((y - TOP + self.scroll) // PITCH * 2 + (x > 620))
             if n < len(self.materials) and not self.dead_tap:
+                self.panel = "opening"        # 慢一拍才跳出來，這時點空白處關不掉
                 pick, left = self.order()[n]["id"], x - 195 - (x > 620) * 425
                 if pick not in self.sel:
                     self.sel.append(pick)
@@ -218,3 +230,66 @@ class FakeGame:
                 self.materials.append({"id": 1000 + len(self.used) * 10 + i, "level": 1,
                                        "color": "gold" if r["gold"] else "purple"})
         self.page = "alchemy"
+
+
+class OtherGame(FakeGame):
+    """同一個遊戲換成別的解析度。排版依真機切換解析度後的樣子：
+    清單和開始按鈕貼底，右側貼右上，視窗與鍊金結果置中。"""
+
+    def __init__(self, size, scale, left, right, *args, **kw):
+        super().__init__(*args, **kw)
+        self.phone = OtherScreen(size, scale, left, right, count=14)
+        self.size, self.scale, self.left = size, scale, left
+        self.W, self.H = round(size[0] / scale), round(size[1] / scale)
+        self.dx, self.extra = self.W - 2608, self.H - 1200
+
+    def areas(self):
+        """[(標準畫面上的範圍, 位移)]，後面的蓋過前面的。"""
+        full, e = (0, 0, 2608, 1200), self.extra
+        if self.page in ("confirm", "result"):
+            return [(full, (self.dx // 2, e // 2))]
+        if self.page == "alchemy":
+            return [((0, 0, 1100, 1045), (self.left, 0)), ((0, 1045, 1100, 1200), (self.left, e)),
+                    ((1700, 0, 2608, 960), (self.dx, 0)), ((1700, 960, 2608, 1200), (self.dx, e))]
+        return [((0, 0, 1300, 1200), (self.left, 0)), ((1300, 0, 2608, 1200), (self.dx, 0))]
+
+    def capture(self):
+        if self.page == "list":
+            return self.phone.capture()
+        img, out = super().capture(), np.full((self.H, self.W, 3), 25, np.uint8)
+        for (x0, y0, x1, y1), (dx, dy) in self.areas():
+            a, b, c, d = max(0, x0 + dx), max(0, y0 + dy), min(self.W, x1 + dx), min(self.H, y1 + dy)
+            out[b:d, a:c] = img[b - dy:d - dy, a - dx:c - dx]
+        if self.page == "alchemy":
+            out[TOP:1045 + self.extra, 195 + self.left:1050 + self.left] = self.strip
+            if self.panel:
+                x0, y0, x1, y1 = self.panel_box()
+                out[y0:y1, x0:x1] = 35
+        return cv2.resize(out, self.size, interpolation=cv2.INTER_AREA)
+
+    def panel_box(self):
+        dx, dy = self.dx // 2, self.extra // 2
+        return PANEL[0] + dx, PANEL[1] + dy, PANEL[2] + dx, PANEL[3] + dy
+
+    def tap(self, x, y):
+        if self.page == "list" and not (x > self.size[0] - 330 * self.scale and y < 110 * self.scale):
+            return self.phone.tap(x, y)
+        x, y = x / self.scale, y / self.scale
+        if self.page == "list":
+            return super().tap(x - self.dx, y)
+        if self.page == "alchemy" and self.panel:
+            x0, y0, x1, y1 = self.panel_box()
+            if x0 < x < x1 and y0 < y < y1:
+                return
+        if self.page == "alchemy" and x < 1100 and TOP < y < 1045 + self.extra:
+            return self.tap_tile(x - self.left, y)
+        for (x0, y0, x1, y1), (dx, dy) in reversed(self.areas()):
+            if x0 <= x - dx < x1 and y0 <= y - dy < y1:
+                return super().tap(x - dx, y - dy)
+        if self.page == "result":
+            super().tap(300, 1120)      # 視窗外的空白處
+        elif self.page == "alchemy" and (self.H < 1700 or 60 < y < self.H - 60):    # 4:3 真機的邊緣點了沒反應
+            self.panel = self.panel == "opening"
+
+    def swipe(self, x, y0, y1, ms):
+        super().swipe(x / self.scale, y0 / self.scale, y1 / self.scale, ms)

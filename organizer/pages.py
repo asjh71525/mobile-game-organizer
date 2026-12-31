@@ -43,12 +43,16 @@ class Game:
             raise DeviceError("手機要橫放")
         self.scale = min(h / 1200, w / 2400)
         img = shrink(img, self.scale)
-        self.w = img.shape[1]
+        self.h, self.w = img.shape[:2]
         return img
 
     def right(self, x):
         """標準畫面上靠右元件的 x → 目前畫面的 x。"""
         return x + self.w - WIDTH
+
+    def low(self, y):
+        """標準畫面上貼著底部的元件的 y → 目前畫面的 y。"""
+        return y + self.h - 1200
 
     def mid(self, x):
         return x + (self.w - WIDTH) // 2
@@ -80,7 +84,7 @@ class Game:
             return any(all(w in t for w in words) for t, _, _ in lines)
         if has("消耗所選材料"):
             return "confirm"
-        if has("點選空白"):
+        if has("點選空"):            # 縮放後的小字，「白」常被讀成「自」
             return "result"
         if has("品質及以下") and (has("快速放入") or has("清空選")):
             return "alchemy"

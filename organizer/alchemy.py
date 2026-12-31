@@ -15,13 +15,15 @@ from .vision import ASSETS, load_gray, match_set, parse_core
 
 QUALITY = {"purple": "紫色", "gold": "金色"}
 BATCH, NEED = 20, 5
-LIST = (180, 190, 1050, 1045)       # 材料清單
+LIST = (180, 190, 1050, 1045)       # 材料清單；下緣和排序列一樣貼著畫面底部
 TILE = (-125, -65, -8, 50)          # 小圖相對於坩堝圖示左上角的位置
 LEVEL = (-72, 0, 0, 58)
 SORT_BAR, SORT_WAY = (520, 1102), (904, 1102)
 BLANK = (300, 1120)
+PANEL_X, PANEL_HALF = 1430, 525     # 材料詳情面板：中心 x、高度的一半；上下置中
 POPUP = (970, 60, 1645, 1130)
 POPUP_LOCK = (1558, 82, 1642, 166)
+LOCK_ICON = (1580, 104)             # 鎖圖示模板在標準畫面上的位置，用來推算視窗的上下位移
 
 
 def tint(px):
@@ -44,7 +46,10 @@ class Alchemist:
         self.s, self.vision = scanner, scanner.vision
         self.game = Game(phone, self.vision, self.check, scanner.wait)
         self.pot = load_gray(ASSETS / "pot.png")
-        self.lv1 = load_gray(ASSETS / "lv1.png")
+        lv1 = load_gray(ASSETS / "lv1.png")
+        # 縮放過的畫面，文字可能落在半個像素上，所以多備幾個位移半像素的模板
+        self.lv1 = [cv2.warpAffine(lv1, np.float32([[1, 0, dx], [0, 1, dy]]), lv1.shape[::-1],
+                                   borderMode=cv2.BORDER_REPLICATE) for dx in (0, .5) for dy in (0, .5)]
 
     def check(self):
         self.s.check_stop()
@@ -53,9 +58,17 @@ class Alchemist:
         time.sleep(self.s.wait * times)
 
     # ---- 讀材料清單 ----
+    def list_box(self, img):
+        x0, y0, x1, y1 = LIST
+        return x0, y0, x1, y1 + img.shape[0] - 1200
+
+    def list_part(self, img):
+        x0, y0, x1, y1 = self.list_box(img)
+        return img[y0:y1, x0:x1]
+
     def tiles(self, img):
         """清單上完整可見的材料：[{x, y, on, color, lv1}]，x、y 是可點的位置。"""
-        x0, y0, x1, y1 = LIST
+        x0, y0, x1, y1 = self.list_box(img)
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         res = cv2.matchTemplate(gray[y0:y1, x0:x1], self.pot, cv2.TM_CCOEFF_NORMED)
         out = []
@@ -77,11 +90,13 @@ class Alchemist:
     def is_lv1(self, gray, x, y):
         """小圖右下角是不是「1級」。真的都在 0.9 以上，換成其他數字不到 0.7；1 的部分另外再比一次。"""
         area = gray[y + LEVEL[1]:y + LEVEL[3], x + LEVEL[0]:x + LEVEL[2]]
-        _, score, _, (a, b) = cv2.minMaxLoc(cv2.matchTemplate(area, self.lv1, cv2.TM_CCOEFF_NORMED))
+        score, (a, b), lv1 = max(((s, at, t) for t in self.lv1 for _, s, _, at in
+                                  [cv2.minMaxLoc(cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED))]),
+                                 key=lambda m: m[0])
         if score < 0.82:
             return False
         one = area[max(0, b - 1):b + 31, max(0, a - 1):a + 17]
-        return float(cv2.matchTemplate(one, self.lv1[:, :16], cv2.TM_CCOEFF_NORMED).max()) > 0.65
+        return float(cv2.matchTemplate(one, lv1[:, :16], cv2.TM_CCOEFF_NORMED).max()) > 0.65
 
     def value(self, img):
         """(放入的張數, 會得到的張數)；讀不清楚時為 None。"""
@@ -93,12 +108,11 @@ class Alchemist:
 
     def settled(self):
         """等清單停止捲動再回傳畫面，否則會點到隔壁那張。"""
-        area = lambda i: i[LIST[1]:LIST[3], LIST[0]:LIST[2]]
         img = self.game.capture()
         for _ in range(10):
             self.pause()
             last, img = img, self.game.capture()
-            if cv2.absdiff(area(last), area(img)).mean() < 1:
+            if cv2.absdiff(self.list_part(last), self.list_part(img)).mean() < 1:
                 break
         return img
 
@@ -113,10 +127,10 @@ class Alchemist:
     def sort_for(self, color):
         """依稀有度排序，並讓要用的品質排在最前面；沒有這種品質時回傳 False。"""
         page = self.game.goto("alchemy")
-        if not any("稀有度" in t for t, x, y in page.lines if y > 1070 and x < 900):
-            self.game.tap(*SORT_BAR)
+        if not any("稀有度" in t for t, x, y in page.lines if y > self.game.low(1070) and x < 900):
+            self.game.tap(SORT_BAR[0], self.game.low(SORT_BAR[1]))
             self.pause(2)
-            spot = next(((x, y) for t, x, y in self.game.look().lines if "稀有度" in t and y < 1070), None)
+            spot = next(((x, y) for t, x, y in self.game.look().lines if "稀有度" in t and y < self.game.low(1070)), None)
             if not spot:
                 raise DeviceError("無法切換成稀有度排序")
             self.game.tap(*spot)
@@ -127,9 +141,16 @@ class Alchemist:
                 return True
             if not tiles:
                 return False
-            self.game.tap(*SORT_WAY)
+            self.game.tap(SORT_WAY[0], self.game.low(SORT_WAY[1]))
             self.pause(3)
         return False
+
+    def close_panel(self):
+        """點材料會跳出詳情面板，畫面較窄時會蓋住右排的減號；點空白處關掉。
+        點面板下緣到畫面底部的中間：4:3 的畫面太靠邊緣時點了沒反應。"""
+        h = self.game.h
+        self.game.tap(self.game.mid(PANEL_X), (h / 2 + PANEL_HALF + h) / 2)
+        self.pause()
 
     def pick(self, color):
         """放入最多 20 張指定品質的 Lv 1 繪影，回傳張數（5 的倍數）。"""
@@ -152,10 +173,18 @@ class Alchemist:
                 self.check()
                 self.game.tap(t["x"], t["y"])
                 self.pause()
+            if todo:
+                self.close_panel()
             picked += len(todo)
             img = self.confirm_count(picked)
-            on = {(t["x"], t["y"]) for t in self.tiles(img) if t["on"]}
-            if any((t["x"], t["y"]) not in on for t in todo):
+            for retry in range(4):
+                on = {(t["x"], t["y"]) for t in self.tiles(img) if t["on"]}
+                missing = any((t["x"], t["y"]) not in on for t in todo)
+                if not missing or retry == 3:
+                    break
+                self.close_panel()          # 面板可能慢一拍才跳出來，剛才沒關到
+                img = self.game.capture()
+            if missing:
                 self.clear()
                 raise Mismatch("材料沒有正確放入，已取消選擇")
             if any(t["color"] not in (color, None) for t in tiles):
@@ -163,15 +192,16 @@ class Alchemist:
             if picked < BATCH:
                 self.check()
                 self.game.swipe(622, 980, 515, 1500)
-                part = img[LIST[1]:LIST[3], LIST[0]:LIST[2]]
+                part = self.list_part(img)
                 img = self.settled()
-                if cv2.absdiff(part, img[LIST[1]:LIST[3], LIST[0]:LIST[2]]).mean() < 2:
+                if cv2.absdiff(part, self.list_part(img)).mean() < 2:
                     break                           # 捲到底了
         extra = picked % NEED if picked >= NEED else 0
         on = [t for t in self.tiles(img) if t["on"]][-extra:] if extra else []
         for t in on:                    # 點卡片只會顯示詳情，要點右上角的減號才會取消
             self.game.tap(t["x"] + 203, t["y"] - 58)
             self.pause()
+            self.close_panel()
         if extra:
             picked -= len(on)
             self.confirm_count(picked)
@@ -225,14 +255,14 @@ class Alchemist:
         """結果頁上的新繪影：位置、底色、套裝與兩條主詞條。"""
         for _ in range(5):
             img = self.game.capture()
-            lines = self.game.read(img, (0, 330, img.shape[1], 860))
+            lines = self.game.read(img, (0, 330, img.shape[1], self.game.low(860)))
             names = sorted((x, y, t) for t, x, y in lines if re.search(r"影\s*[·・.]", t))
             out = []
             for x, y, name in names:
                 below = sorted((ly, t) for t, lx, ly in lines if abs(lx - x) < 120 and 20 < ly - y < 170)
                 cores = [c for c in (parse_core(t) for _, t in below) if c["value"] is not None]
                 sets = [m for m in (match_set(t) for _, t in below if "%" not in t) if m]
-                out.append({"x": x, "name": re.sub(r"^.*?[·・.]\s*", "", name), "cores": cores,
+                out.append({"x": x, "y": y - 140, "name": re.sub(r"^.*?[·・.]\s*", "", name), "cores": cores,
                             "set": sets[0] if sets else None,
                             "color": tint(np.hstack([img[y + 120:y + 165, x + d:x + d + 20] for d in (-170, 150)]))})
             if len(out) == count and all(len(c["cores"]) == 2 for c in out):
@@ -240,14 +270,24 @@ class Alchemist:
             self.pause(2)
         raise DeviceError("新繪影讀不清楚，畫面已停在鍊金結果，請自行確認要不要上鎖")
 
+    def popup_box(self, img, box):
+        """詳情視窗上的區域。視窗的高低隨畫面比例改變，所以先找到鎖圖示再推算；找不到時為 None。"""
+        x0, x1 = self.game.mid(POPUP_LOCK[0]), self.game.mid(POPUP_LOCK[2])
+        gray = cv2.cvtColor(img[:img.shape[0] // 2, x0:x1], cv2.COLOR_BGR2GRAY)
+        score, y = max((s, at[1]) for t in (self.vision.locked, self.vision.unlocked) for _, s, _, at in
+                       [cv2.minMaxLoc(cv2.matchTemplate(gray, t, cv2.TM_CCOEFF_NORMED))])
+        dy = y - LOCK_ICON[1]
+        if score < 0.85 or POPUP_LOCK[1] + dy < 0:
+            return None
+        return self.game.mid(box[0]), max(0, box[1] + dy), self.game.mid(box[2]), box[3] + dy
+
     def lock_state(self, img):
-        x0, y0, x1, y1 = POPUP_LOCK
-        return self.vision.lock_state(img, (self.game.mid(x0), y0, self.game.mid(x1), y1))
+        box = self.popup_box(img, POPUP_LOCK)
+        return self.vision.lock_state(img, box) if box else None
 
     def read_popup(self, img):
         """詳情視窗的 (全部文字, 佔用, 等級, 看得到的主詞條)。"""
-        x0, y0, x1, y1 = POPUP
-        text = [t for t, _, _ in self.game.read(img, (self.game.mid(x0), y0, self.game.mid(x1), y1))]
+        text = [t for t, _, _ in self.game.read(img, self.popup_box(img, POPUP) or self.popup)]
         whole = "\n".join(text)
         cost = re.search(r"用\D{0,2}([134])\s*$", whole, re.M)
         level = re.search(r"Lv\s*(\d{1,2})\s*$", whole, re.M | re.I)
@@ -257,7 +297,7 @@ class Alchemist:
     def inspect(self, card, cfg):
         """點開新繪影，核對品質、佔用與數值；符合條件或沒把握的都上鎖。"""
         failed = DeviceError("新繪影的詳情打不開，畫面已停在鍊金結果，請自行確認要不要上鎖")
-        self.game.tap(card["x"], 540)
+        self.game.tap(card["x"], card["y"])
         for _ in range(8):
             self.pause()
             img = self.game.capture()
@@ -265,7 +305,7 @@ class Alchemist:
                 break
         else:
             raise failed
-        x0, y0, x1, y1 = POPUP
+        x0, y0, x1, y1 = self.popup = self.popup_box(img, POPUP)
         for _ in range(12):             # 上一張的「已鎖定」橫幅會蓋住等級幾秒，等它消失再讀
             whole, cost, level, shown = self.read_popup(img)
             if cost and level and "已鎖定" not in whole and "無法被" not in whole:
@@ -276,7 +316,7 @@ class Alchemist:
                                for a, b in zip(cores, card["cores"])]
         same = match(shown)
         if len(same) < 2 or not all(same):      # 說明文字長時第二條會被擠出視窗，往下捲再核對
-            self.game.swipe(1400, 900, 600, 500)
+            self.game.swipe(self.game.mid(1400), y0 + 840, y0 + 540, 500)
             for _ in range(4):
                 self.pause()
                 lower = match(self.read_popup(self.game.capture())[3])
@@ -292,7 +332,7 @@ class Alchemist:
                 "cost": cost, "level": level,
                 "locked": self.lock_state(img)}
         state, why = evaluate(item, cfg)
-        self.s.shots.append(cv2.imencode(".jpg", img[y0:y1, self.game.mid(x0):self.game.mid(x1)])[1].tobytes())
+        self.s.shots.append(cv2.imencode(".jpg", img[y0:y1, x0:x1])[1].tobytes())
         self.s.items.append(item)
         if state in ("lock", "unsure") and item["locked"] is False:
             self.lock()
@@ -304,8 +344,10 @@ class Alchemist:
         self.wait_page("result", 8, "詳情視窗關不掉，已停止")
 
     def lock(self):
-        x0, y0, x1, y1 = POPUP_LOCK
-        self.game.tap(self.game.mid((x0 + x1) // 2), (y0 + y1) // 2)
+        box = self.popup_box(self.game.capture(), POPUP_LOCK)
+        if not box:
+            raise DeviceError("找不到鎖定按鈕，畫面已停在鍊金結果，請自行上鎖")
+        self.game.tap((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)
         for _ in range(6):
             self.pause()
             if self.lock_state(self.game.capture()) is True:
